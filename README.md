@@ -128,11 +128,9 @@ reports/  results.md · metrics.json · tuning.json
 
 ## Transformer fine-tuning (Colab)
 
-[`notebooks/finetune_transformers.ipynb`](notebooks/finetune_transformers.ipynb) fine-tunes pre-trained transformers
-on exactly the same train/val/test split (the notebook asserts the split sizes). It uses a plain PyTorch loop with
+Fine-tunes pre-trained transformers on exactly the same train/val/test split (the notebook asserts the split sizes). It uses a plain PyTorch loop with
 class-weighted cross-entropy, AdamW with linear warmup, fp16 and per-epoch checkpoint selection on validation PR-AUC,
-over 3 seeds, and measures batch-1 latency. Run on a Colab Tesla T4 (real data only, no synthetic augmentation),
-results in [`reports/transformer_results.json`](reports/transformer_results.json):
+over 3 seeds, and measures batch-1 latency. Run on a Colab Tesla T4 (real data only, no synthetic augmentation).
 
 | model (real data only) | params | F1 real (dedup) | PR-AUC real (dedup) | F1 hard set | CPU ms/msg | GPU ms/msg |
 |---|---|---|---|---|---|---|
