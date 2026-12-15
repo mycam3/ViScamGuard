@@ -1,0 +1,5 @@
+{
+  "tfidf_logreg": 0.6114,
+  "torch_fasttext": 0.3122,
+  "ensemble_lr_torch": 0.4618
+}

@@ -1,0 +1,14 @@
+{
+  "n_buckets": 131072,
+  "dim": 32,
+  "hidden": 32,
+  "dropout": 0.1,
+  "char_min": 3,
+  "char_max": 4,
+  "lr": 0.003,
+  "weight_decay": 0.0001,
+  "epochs": 30,
+  "batch_size": 64,
+  "patience": 5,
+  "seed": 0
+}

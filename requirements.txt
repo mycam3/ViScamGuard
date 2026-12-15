@@ -1,0 +1,7 @@
+numpy>=1.26
+scikit-learn>=1.4
+torch>=2.2
+streamlit>=1.35
+pytest>=8.0
+# optional: LLM explanations with Claude
+anthropic>=2.0

@@ -1,0 +1,329 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\newcommand{\pmx}[1]{{\scriptsize$\pm$#1}}
+
+\raggedbottom
+\begin{document}
+
+\title{ViScamGuard: Lightweight Detection of Vietnamese Scam and Spam SMS, and Why Fine-Tuned Transformers Did Not Win}
+
+\author{\IEEEauthorblockN{Nguyen Thi My Cam}
+\IEEEauthorblockA{Independent project\\
+Code and demo: \url{https://github.com/mycam3/ViScamGuard}}}
+
+\maketitle
+
+\begin{abstract}
+Scam SMS that impersonate banks, e-wallets, police or employers are a growing source of financial loss in Vietnam.
+We build and evaluate ViScamGuard, a detector for Vietnamese spam and scam SMS designed for the latency and
+explainability constraints of a mobile-payment product. On a public corpus of 2,991 real Vietnamese SMS, we compare a
+rule baseline, TF-IDF with logistic regression (LR), a PyTorch fastText-style model, and fine-tuned transformers
+(ViSoBERT and XLM-RoBERTa), under one protocol with validation-only model selection and three random seeds. We find
+that 8.5\% of the released test set duplicates the training set, which inflates F1 by about 3 points, and we report
+de-duplicated results. A TF-IDF+LR model reaches F1 0.889 and PR-AUC 0.905 on the de-duplicated test set at 1.8\,ms per
+message on CPU, while fine-tuned transformers reach only 0.81--0.83 F1 at 175--213\,ms. All models score about 0.99
+PR-AUC on validation, which points to a train/test distribution shift that larger models handle worse. Template-based
+synthetic data improves the neural model when added to real data (+3.4 F1) but fails on its own (F1 0.54). The
+shipped ensemble reaches 96.6\% recall at a 6.8\% false-positive rate, explains each verdict with rules and an optional
+LLM, and runs fully in the browser.
+\end{abstract}
+
+\begin{IEEEkeywords}
+SMS spam, scam detection, Vietnamese NLP, text classification, data leakage, distribution shift
+\end{IEEEkeywords}
+
+\section{Introduction}
+Users of e-wallets and mobile banking in Vietnam regularly receive messages that ask for one-time passwords (OTP),
+promise prizes for a ``processing fee'', offer ``easy jobs'' that require deposits, or claim to come from the police.
+A detector for such messages must satisfy three product constraints: (i) high recall, because a missed scam can
+cost a user money; (ii) a low false-positive rate (FPR), because too many false alarms teach users to ignore warnings;
+and (iii) low latency and cost, because it runs on every message.
+
+Vietnamese SMS add their own difficulties: messages are often typed without diacritics (\emph{tai khoan}, `account', written without its tone marks), use teencode (\emph{ko}, \emph{ck}), and mix brand names, amounts, phone numbers and links.
+
+\textbf{Contributions.} (1) A leakage-aware benchmark on a public Vietnamese SMS corpus with de-duplicated test
+results, validation-only thresholds and multi-seed reporting. (2) A comparison of rules, linear, shallow neural and
+fine-tuned transformer models on accuracy, latency and size. (3) An ablation showing when synthetic data helps.
+(4) An open, explainable system with an in-browser demo whose JavaScript port matches the Python model to
+$5\times10^{-6}$ in probability.
+
+\section{Related Work}
+Content-based SMS spam filtering has long used bag-of-words features with linear models or Naive Bayes on the
+English SMS Spam Collection~\cite{almeida2011}. For Vietnamese, Pham and Le-Hong~\cite{pham2017} studied content-based
+spam SMS filtering. fastText~\cite{joulin2017} showed that averaged n-gram embeddings with the hashing
+trick~\cite{weinberger2009} are fast and competitive for text classification. Pre-trained transformers for Vietnamese
+include PhoBERT~\cite{phobert}, trained on word-segmented news and Wikipedia, and ViSoBERT~\cite{visobert}, trained on
+social-media text; XLM-RoBERTa~\cite{xlmr} is a multilingual alternative. We use the recent Vietnamese SMS Dataset with
+Quality Assurance~\cite{tuan2026}. Our attention to leakage follows Kapoor and Narayanan~\cite{kapoor2023}, and our
+use of PR-AUC for imbalanced data follows Saito and Rehmsmeier~\cite{saito2015}.
+
+\section{Data}
+\label{sec:data}
+
+\textbf{Real SMS.} The corpus~\cite{tuan2026} (CC BY 4.0) contains 2,394 training and 597 test messages labelled
+legitimate (0) or spam/scam (1). Personal data are replaced by placeholders such as \texttt{[MONEY]} and
+\texttt{[NUMBER]}. About 27\% of messages are positive (Fig.~\ref{fig:data}).
+
+\textbf{De-duplication and leakage.} After light normalisation (lowercasing, collapsing non-word characters),
+363 training messages are duplicates, and \textbf{51 of the 597 test messages (8.5\%) also appear in the training
+set}. We de-duplicate the training set (2,031 messages) and report results on both the released test set and the
+\emph{de-duplicated test set} (546 messages, 118 positive), which we treat as the main metric.
+
+\textbf{Splits.} The de-duplicated training set is split 85/15 into train (1,727) and validation (304) with a fixed
+seed. Validation is used only for early stopping and threshold selection; no test set is used for any decision.
+
+\textbf{Synthetic data.} We generate 2,065 training messages from 120 templates covering 10 scam tactics (OTP requests,
+phishing links, fake prizes, task scams, fake authorities, loan scams, delivery fees, fake relatives, investment,
+``wrong transfer'') and 8 legitimate types (OTP notices, balance alerts, promotions, personal chat, delivery, bills,
+appointments, security advice). Slots are filled with fictional brands and URLs, and noise is added (diacritics
+removed, teencode). Synthetic train and test are split \emph{by template} so no wording is shared.
+
+\textbf{Hand-written hard set.} 60 messages (30 scam, 30 legitimate) with tactics absent from the templates (fake
+scholarships, refund scams, remote-access apps, romance scams) and difficult legitimate messages (genuine OTP notices,
+bank warnings that mention scams). They were written by the same author as the templates, so results on this set
+are optimistic and used only as a secondary signal.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/data.pdf}
+\caption{(a) Data splits. Blue bars are used for model selection or evaluation. (b) Length distribution of
+training messages: spam/scam messages are longer on average.}
+\label{fig:data}
+\end{figure}
+
+\section{Method}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figs/pipeline.pdf}
+\caption{ViScamGuard pipeline. Two classifiers share a Vietnamese normaliser; their mean probability is compared with
+a validation-tuned threshold to produce three risk levels. Rules and an optional LLM produce explanations but never
+change the decision.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Normalisation}
+Text is Unicode-normalised, placeholders are mapped to shared tokens, and URLs are replaced by one of
+\texttt{\_\_url\_short\_\_} (shorteners), \texttt{\_\_url\_sus\_\_} (TLDs such as \texttt{.top}, \texttt{.xyz}),
+\texttt{\_\_url\_vn\_\_} or \texttt{\_\_url\_\_}. Phone numbers, account numbers and amounts are masked; text is lowercased,
+diacritics are removed (with \emph{\dj}$\to$\emph{d}), punctuation is dropped and common teencode is expanded. Both
+The accented and unaccented spellings of \emph{tai khoan} therefore map to the same tokens.
+
+\subsection{Models}
+\textbf{Rules.} 15 weighted regular expressions (asks for OTP, fee to claim a prize, ``safe account'', urgency,
+secrecy, install an app, ...), with a penalty for genuine warning phrases (``do not share this code'').
+
+\textbf{TF-IDF + LR.} Word 1--2-grams and within-word character 2--5-grams (sublinear TF, L2-normalised per block),
+followed by L2-regularised logistic regression ($C{=}4$) with balanced class weights.
+
+\textbf{PyTorch fastText.} Word unigrams, bigrams and character 3--4-grams are hashed (CRC32) into $2^{17}$ buckets and
+averaged by \texttt{nn.EmbeddingBag} ($d{=}32$), followed by a one-hidden-layer MLP (4.2M parameters, almost all in
+the embedding table). It is trained with \texttt{BCEWithLogitsLoss} with \texttt{pos\_weight}$=N_{neg}/N_{pos}$,
+AdamW~\cite{adamw} (lr $3\times10^{-3}$) and early stopping on validation PR-AUC (patience 5). Hyper-parameters were chosen
+by a 36-configuration grid on validation, whose PR-AUC varied only between 0.984 and 0.989.
+
+\textbf{Fine-tuned transformers.} ViSoBERT~\cite{visobert} (98M parameters) and XLM-RoBERTa-base~\cite{xlmr} (278M)
+receive raw text with diacritics (placeholders verbalised). We fine-tune with a plain PyTorch loop: class-weighted
+cross-entropy, AdamW (lr $2\times10^{-5}$, weight decay 0.01), linear warm-up over 10\% of steps then decay, fp16,
+gradient clipping at 1.0, batch 32, max length 128, 4 epochs, keeping the epoch with the best validation PR-AUC.
+Training ran on a Tesla T4. PhoBERT~\cite{phobert} trained successfully in a preliminary run (validation PR-AUC 0.990)
+but is a gated model and was not part of the final three-seed run.
+
+\textbf{Ensemble.} The shipped model averages the probabilities of TF-IDF+LR and fastText, both trained on real plus
+synthetic data.
+
+\subsection{Decision and explanation}
+Each model's threshold maximises F1 on validation. The product shows three levels: \emph{scam} (score $\geq\tau$),
+\emph{suspicious} ($0.6\tau\leq$ score $<\tau$) and \emph{safe}. Explanations combine the triggered rules, the word
+n-grams with the largest positive contribution $w_j x_j$ in the LR model, and, optionally, an LLM (Claude) that
+returns a JSON-schema-constrained verdict, reasons and advice. The SMS is passed to the LLM inside data tags as a
+guard against prompt injection, and any refusal or invalid output falls back to the rule explanation.
+
+\section{Experimental Setup}
+Metrics are precision, recall, F1, FPR (legitimate messages flagged) and PR-AUC (average precision), which is more
+informative than ROC-AUC under class imbalance~\cite{saito2015}. Neural models are run with three seeds and reported as
+mean $\pm$ standard deviation. Latency is measured per message with batch size 1, as in serving: on a 4-core cloud CPU
+for our models and on the Colab CPU and T4 GPU for transformers (different machines, so CPU numbers are indicative).
+
+\section{Results}
+
+\begin{table*}[t]
+\centering
+\caption{Main results. ``dedup'' removes test messages that also occur in training. Hard: hand-written set (same author
+as the templates; optimistic). Transformers use real data only. Bold: best per column among the first seven rows.}
+\label{tab:main}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{l l ccccc c c c}
+\toprule
+& & \multicolumn{5}{c}{\textbf{Real test, dedup ($n{=}546$)}} & \textbf{Real test} & \textbf{Hard} & \textbf{CPU} \\
+\cmidrule(lr){3-7}
+Model & Train data & P & R & F1 & FPR & PR-AUC & F1 ($n{=}597$) & F1 ($n{=}60$) & ms/msg \\
+\midrule
+Rules (15 regex) & -- & .438 & .746 & .552 & .264 & .472 & .571 & .897 & 0.1 \\
+TF-IDF + LR & real & .836 & .949 & \textbf{.889} & .051 & .905 & \textbf{.916} & .793 & 1.8 \\
+TF-IDF + LR & real + syn & .839 & .924 & .879 & \textbf{.049} & \textbf{.926} & .908 & \textbf{.918} & 1.8 \\
+fastText (PyTorch) & real & .754 & .895 & .818\pmx{.001} & .081 & .858 & .861\pmx{.002} & .765\pmx{.013} & 0.3 \\
+fastText (PyTorch) & real + syn & .773 & .949 & .852\pmx{.005} & .077 & .888 & .886\pmx{.003} & .872\pmx{.007} & 0.3 \\
+fastText (PyTorch) & syn only & .529 & .562 & .544\pmx{.006} & .139 & .608 & .572\pmx{.004} & .884\pmx{.002} & 0.3 \\
+\textbf{Ensemble (shipped)} & real + syn & .797 & \textbf{.966} & .874 & .068 & .919 & .903 & .892 & 2.4 \\
+\midrule
+XLM-RoBERTa-base & real & .797 & .862 & .825\pmx{.019} & .062 & .823 & .863\pmx{.020} & .729\pmx{.037} & 175 \\
+ViSoBERT & real & .843 & .777 & .809\pmx{.015} & .040 & .850 & .857\pmx{.012} & .661\pmx{.033} & 213 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/comparison.pdf}
+\caption{F1 on the de-duplicated real test set and the hand-written hard set (error bars: std over 3 seeds).
+Synthetic augmentation helps both LR and fastText on the hard set; training on synthetic data only fails on real data.}
+\label{fig:comparison}
+\end{figure*}
+
+\subsection{A linear model is the strongest on real data}
+Table~\ref{tab:main} and Fig.~\ref{fig:comparison} show that TF-IDF+LR reaches the best F1 on real data (0.889 dedup,
+0.916 as released), ahead of the PyTorch fastText model (0.818) and both fine-tuned transformers (0.809--0.825). Its
+precision--recall curve dominates the other single models over most of the recall range (Fig.~\ref{fig:pr}).
+
+\subsection{Leakage inflates results}
+Removing the 51 duplicated test messages lowers F1 by 2.7--4.3 points for every learned model (e.g.\ LR 0.916$\to$0.889,
+ensemble 0.903$\to$0.874), while the rule baseline changes less. Reporting only the released split would overstate
+performance.
+
+\subsection{Synthetic data: useful augmentation, poor substitute}
+Adding synthetic messages raises fastText from 0.818 to 0.852 F1 on real data and from 0.765 to 0.872 on the hard set,
+and raises LR from 0.793 to 0.918 on the hard set at a 1-point cost on real data. Trained on synthetic data alone,
+fastText scores 0.544 on real data despite 0.884 on the hard set. The hard set rewards the style of the template
+author; real SMS contain formats (carrier advertisements, bank notifications) that the templates do not cover.
+
+\subsection{Transformers and distribution shift}
+Fig.~\ref{fig:curves} shows that every model reaches 0.98--0.99 PR-AUC on validation, which is drawn from the training
+file, but 0.82--0.91 on the de-duplicated test file. The released test set therefore differs from the training
+distribution. The larger models fit the training distribution at least as well as LR but transfer worse, and their
+validation-selected thresholds are very high (0.78--0.98 versus 0.74 for LR), which costs recall on test
+(ViSoBERT recall 0.777). With about 1,700 short training messages, most of the signal is lexical (links, amounts, OTP
+wording, carrier ad formats) and is already captured by n-grams.
+
+\subsection{Cost}
+Fig.~\ref{fig:latency} plots F1 against CPU latency. Transformers are about 100$\times$ slower than LR on CPU (175--213
+vs.\ 1.8\,ms) and still 15\,ms per message on a GPU, with no accuracy gain. The ensemble costs 2.4\,ms and gives the
+highest recall (0.966 dedup, 0.975 as released).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/pr_curves.pdf}
+\caption{Precision--recall curves on the de-duplicated real test set (AP = PR-AUC; neural models: seed 0).}
+\label{fig:pr}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/curves.pdf}
+\caption{Validation PR-AUC per epoch (solid, seed 0) versus de-duplicated test PR-AUC (dotted). The gap indicates
+train/test distribution shift.}
+\label{fig:curves}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/latency.pdf}
+\caption{Accuracy versus CPU latency (batch 1, log scale). Transformer latency was measured on the Colab CPU.}
+\label{fig:latency}
+\end{figure}
+
+\section{Analysis}
+
+\subsection{Shipped model}
+On the de-duplicated test set the ensemble misses 4 of 118 spam/scam messages and flags 29 of 428 legitimate ones
+(Fig.~\ref{fig:cm}). Because most misses of the LR model score just below the threshold (0.49--0.71 vs.\ 0.74), the
+interface shows an intermediate ``suspicious'' level rather than a binary verdict.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.5\columnwidth]{figs/confusion.pdf}
+\caption{Confusion matrix of the shipped ensemble on the de-duplicated test set ($\tau{=}0.46$).}
+\label{fig:cm}
+\end{figure}
+
+\subsection{What the linear model learns}
+Fig.~\ref{fig:features} lists the word features with the largest LR coefficients. Non-Vietnamese links
+(\texttt{\_\_url\_\_}, \texttt{\_\_url\_sus\_\_}) are the strongest scam signals, while \texttt{\_\_url\_vn\_\_},
+OTP-notice wording (\emph{ma xac}, ``verification code''), carrier vocabulary (\emph{tb} ``subscriber'', \emph{soan}
+``compose'', \emph{qc} ``advertisement'') and formal closings (\emph{tran trong}) indicate legitimate messages. The
+masking of URLs into types is therefore one of the most useful design choices.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figs/features.pdf}
+\caption{Top word features of the TF-IDF+LR model (real data). Red: towards spam/scam; blue: towards legitimate.
+Tokens are diacritic-free after normalisation.}
+\label{fig:features}
+\end{figure}
+
+\subsection{Error analysis}
+For TF-IDF+LR on the de-duplicated test set (22 false positives, 6 false negatives): false positives are
+(a) genuine security messages (login codes, bank sign-up confirmations, device alerts) that share vocabulary with
+OTP scams, (b) real brand promotions with app-download links, and (c) short delivery or chat messages, which are rare in
+training. About three appear to be label noise (a gambling sign-up link and a debt-collection threat labelled
+legitimate). False negatives are newer framings: a fake ``credit investigation department'', fake police, a fake
+``SIM standardisation'' notice, a gambling link, and one loan advertisement in carrier format.
+
+\section{System and Demo}
+The system is a Python package with a command-line tool, a Streamlit app and 21 unit tests (including a fake LLM client
+to test structured-output parsing and failure handling). The TF-IDF+LR model is exported to a 0.44\,MB JSON file and the
+normaliser, TF-IDF and rules are ported to JavaScript, so the demo runs entirely in the browser and no message leaves the
+device. On all 657 test and hard-set messages, the port reproduces the Python normalisation exactly and the
+probabilities within $5\times10^{-6}$, with no changed decisions.
+
+\section{Limitations and Ethics}
+The corpus merges spam (unwanted advertising) and scam (fraud) into one label, although a product would act on them
+differently. No sender metadata is available, which is the main cause of false positives on genuine OTP messages. The
+hard set and templates share an author. Transformer results come from one learning rate and four epochs; tuning,
+calibration~\cite{guo2017}, augmentation or domain-adaptive pre-training might change the ranking. CPU latencies were
+measured on different machines. The real data are used under CC BY 4.0; all brands in synthetic data are fictional; the
+demo processes messages locally.
+
+\section{Conclusion}
+For Vietnamese spam and scam SMS at this data scale, a carefully normalised TF-IDF+LR model is more accurate and two
+orders of magnitude cheaper than fine-tuned transformers. Two practices mattered as much as model choice: removing
+train/test duplicates, which hid a 3-point inflation, and evaluating beyond the validation distribution, which
+revealed a shift that larger models handled worse. Next steps are separate spam and scam labels, sender features,
+calibrated scores and a complete PhoBERT run.
+
+\begin{thebibliography}{99}\small
+\bibitem{tuan2026} N.~T.~T. Tran, H.~K. Le, M.~T. Nguyen, V.~T. Nguyen, and H.~D. Mai, ``Vietnamese SMS dataset with
+quality assurance,'' \emph{IEEE Access}, 2026 (as cited by the dataset authors). Data:
+\url{https://github.com/HaiNam25023332/vietnamese_sms_dataset}, CC BY 4.0.
+\bibitem{almeida2011} T.~A. Almeida, J.~M.~G. Hidalgo, and A.~Yamakami, ``Contributions to the study of SMS spam
+filtering: New collection and results,'' in \emph{Proc. ACM DocEng}, 2011.
+\bibitem{pham2017} T.-H. Pham and P.~Le-Hong, ``Content-based approach for Vietnamese spam SMS filtering,''
+arXiv:1705.04003, 2017.
+\bibitem{joulin2017} A.~Joulin, E.~Grave, P.~Bojanowski, and T.~Mikolov, ``Bag of tricks for efficient text
+classification,'' in \emph{Proc. EACL}, 2017.
+\bibitem{weinberger2009} K.~Weinberger, A.~Dasgupta, J.~Langford, A.~Smola, and J.~Attenberg, ``Feature hashing for
+large scale multitask learning,'' in \emph{Proc. ICML}, 2009.
+\bibitem{phobert} D.~Q. Nguyen and A.~T. Nguyen, ``PhoBERT: Pre-trained language models for Vietnamese,'' in
+\emph{Findings of EMNLP}, 2020.
+\bibitem{visobert} Q.-N. Nguyen, T.~C. Phan, D.-V. Nguyen, and K.~Van Nguyen, ``ViSoBERT: A pre-trained language model
+for Vietnamese social media text processing,'' in \emph{Proc. EMNLP}, 2023.
+\bibitem{xlmr} A.~Conneau \emph{et al.}, ``Unsupervised cross-lingual representation learning at scale,'' in
+\emph{Proc. ACL}, 2020.
+\bibitem{adamw} I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in \emph{Proc. ICLR}, 2019.
+\bibitem{saito2015} T.~Saito and M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when
+evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol.~10, no.~3, 2015.
+\bibitem{kapoor2023} S.~Kapoor and A.~Narayanan, ``Leakage and the reproducibility crisis in machine-learning-based
+science,'' \emph{Patterns}, vol.~4, no.~9, 2023.
+\bibitem{guo2017} C.~Guo, G.~Pleiss, Y.~Sun, and K.~Q. Weinberger, ``On calibration of modern neural networks,'' in
+\emph{Proc. ICML}, 2017.
+\end{thebibliography}
+
+\end{document}
