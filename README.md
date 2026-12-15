@@ -13,8 +13,6 @@ asking for OTP", fake prizes, "easy job" tasks and fake police messages.
 - **Honest evaluation:** real data with a de-duplicated test set, a hand-written hard set, 3-seed mean ± std,
   and ablations on synthetic data augmentation.
 
-📄 **Paper (PDF):** [paper/ViScamGuard_paper.pdf](paper/ViScamGuard_paper.pdf)
-
 ## Headline results
 
 The shipped model is the ensemble (TF-IDF+LR and PyTorch, both trained on real + synthetic data).
@@ -50,7 +48,7 @@ All numbers come from `python scripts/train_eval.py` → [`reports/results.md`](
 3. 51 of the 597 released test messages also appear in the training set. Removing them lowers F1 by about
    3 points, which shows how small leaks inflate reported numbers.
 
-> ⚠️ **Caveat about the hard set:** the 60 hand-written messages and the synthetic templates were written by
+> **Caveat about the hard set:** the 60 hand-written messages and the synthetic templates were written by
 > the same author. Gains on the hard set are therefore partly optimistic. The real test set is the main metric.
 
 ## How it works
@@ -107,32 +105,7 @@ synthetic train and synthetic test.
   carrier "SIM standardisation" notice, a gambling link. Five of them score 0.49–0.71, just under the 0.74
   threshold. This supports showing a "suspicious" band in the UI instead of a hard yes/no, which the app does.
   The sixth is a loan ad in carrier format ("[QC] … Soan Y gui …") that looks like legitimate carrier ads.
-
-## Browser demo (no server)
-
-[`web/`](web/) is a static page that runs the TF-IDF + LR model fully in the browser. The model is exported
-to a 0.44 MB JSON by `scripts/export_web_model.py`, and `normalize()`, TF-IDF and the red flags are ported to
-JavaScript in `web/core.js`. A parity check (`python scripts/dump_parity.py && node web/check_parity.js`) shows
-identical normalisation and a max probability difference of 0.000005 against Python on all 657 test messages.
-A copy already sits in `docs/`, so turning on GitHub Pages from the `/docs` folder publishes it for free.
-To try it locally, run `python -m http.server -d web` and open http://localhost:8000.
-
-## Run it
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-python scripts/train_eval.py          # trains all models, writes reports/ and models/ (~1.5 min on CPU)
-pytest -q                             # 21 tests
-streamlit run app.py                  # demo UI
-python scripts/predict.py "Chuc mung ban trung thuong xe SH, nop phi 500k tai bit.ly/abc"
-```
-
-Optional LLM explanations: sign in with `ant auth login` (or set `ANTHROPIC_API_KEY`), then
-`export SCAMGUARD_LLM=1`. The model defaults to `claude-opus-5-5` and can be changed with
-`SCAMGUARD_LLM_MODEL`. Requests use server-side refusal fallbacks (`fallbacks="default"`).
-
+  
 ## Project structure
 
 ```
